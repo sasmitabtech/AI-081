@@ -4,13 +4,15 @@ from .models import Invoice, RatedEvent
 def format_rating_log(events: list[RatedEvent]) -> str:
     lines = [
         "RATING LOG",
-        "CDR ID | Timestamp | Charge (Rs) | Allowance used (seconds) | Rule | Status",
+        "Event ID | Timestamp | Charge (Rs) | Voice seconds | Data bytes | SMS | Rule | Status",
     ]
     for event in events:
         lines.append(
             f"{event.cdr_id} | {event.occurred_at.isoformat()} | "
             f"{event.charge:.2f} | {event.allowance_consumed.voice_seconds} | "
-            f"{event.rule_id} | {event.status.value}"
+            f"{event.allowance_consumed.data_bytes} | "
+            f"{event.allowance_consumed.sms_count} | {event.rule_id} | "
+            f"{event.status.value}{' | RERATE' if event.rerate else ''}"
         )
     return "\n".join(lines)
 

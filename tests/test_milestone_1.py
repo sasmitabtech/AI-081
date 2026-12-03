@@ -77,14 +77,16 @@ class MilestoneOneTests(unittest.TestCase):
         self.assertIn("RATING LOG", output.getvalue())
         self.assertIn("CALL-002", output.getvalue())
         self.assertIn("ITEMIZED BILL", output.getvalue())
-        self.assertIn("Amount due: Rs 473.00", output.getvalue())
+        self.assertIn("Amount due: Rs 1615.00", output.getvalue())
+        self.assertIn("Outstanding for SYNTH-001", output.getvalue())
 
-    def test_command_file_rejects_non_voice_cdr_for_this_milestone(self) -> None:
+    def test_command_file_accepts_sms_cdr(self) -> None:
         data = json.loads(FIXTURE.read_text(encoding="utf-8"))
         data["cdrs"][0]["type"] = "SMS"
+        data["cdrs"][0]["destination_type"] = "DOMESTIC"
 
-        with self.assertRaisesRegex(ValueError, "supports VOICE CDRs only"):
-            parse_command_data(data)
+        command = parse_command_data(data)
+        self.assertEqual(command.cdrs[0].kind, "SMS")
 
 
 if __name__ == "__main__":

@@ -3,9 +3,9 @@
 **Team:** AI-081  
 **Language:** Python 3.10+  
 **Delivery model:** Command-file CLI; no UI  
-**Plan status:** Milestone 1 is implemented. Later components and behaviors below are planned, not complete.
+**Implementation status:** Core rating, family, account, invoice, and replay behavior is implemented in the command-line package. Official sample validation is pending because the sample inputs and expected outputs have not been supplied.
 
-This plan turns the interfaces and business rules in [design.md](design.md) into a buildable component layout and integration sequence. Where the brief leaves exact behavior open, the provisional decisions in [decision-log.md](decision-log.md) are the implementation baseline until official samples or instructor guidance arrive.
+This plan describes the current implementation and its processing sequence. Where the brief leaves exact behavior open, the provisional decisions in [decision-log.md](decision-log.md) are used until official samples or instructor guidance arrive.
 
 ## 1. Architecture goals
 
@@ -36,29 +36,22 @@ This plan turns the interfaces and business rules in [design.md](design.md) into
                         +-----------+-----------+
                                     |
                                     v
-               +--------------------+--------------------+
-               |                    |                    |
-               v                    v                    v
-       +---------------+    +---------------+    +---------------+
-       | cycles.py     |    | ledger.py     |    | families.py   |
-       | boundaries,   |    | order, replay,|    | shared usage  |
-       | prorating     |    | idempotency   |    | allocation    |
-       +-------+-------+    +-------+-------+    +-------+-------+
-               |                    |                    |
-               +--------------------+--------------------+
+                        +-----------------------+
+                        | cycles.py             |
+                        | boundaries + proration|
+                        +-----------+-----------+
                                     |
                                     v
                         +-----------------------+
-                        | rating.py             |
-                        | allowance, tariffs,   |
-                        | FUP, caps, credit bar |
+                        | engine.py             |
+                        | ordering, family pools,|
+                        | rating, replay, FUP    |
                         +-----------+-----------+
                                     |
                                     v
                         +-----------------------+
                         | billing.py            |
-                        | invoice, discounts,   |
-                        | GST, payments, fees   |
+                        | invoice + account     |
                         +-----------+-----------+
                                     |
                                     v
@@ -80,10 +73,9 @@ cli.py coordinates the components; __main__.py exposes the command.
 | `models.py` | Shared dataclasses/enums for plans, rate cards, subscribers, families, CDRs, cycles, usage allocation, rated events, account state, payments, and invoices. Define units, statuses, and stable IDs. | JSON field parsing, printing, mutable global balances. |
 | `parsing.py` | Read command files; validate fields, identifiers, timestamps, and references; convert external values to canonical model units. | Rating decisions, invoice totals, output formatting. |
 | `cycles.py` | Compute cycle boundaries, inclusive active days, rental/allowance proration, plan-change effective intervals, and cycle segmentation. | Reading command files or maintaining cross-cycle event history. |
-| `families.py` | Compute family pool size and proposed per-event allocation, including add-on reserves and shared balances; identify affected lines for replay. | Applying charges or committing a rating decision. |
-| `rating.py` | Rate one CDR/segment against plan/rate card and supplied state; calculate allowance coverage, usage charges, FUP, bill-shock caps, credit-bar decisions; return result and proposed state delta. | Direct CLI I/O, hidden mutations to shared state. |
-| `ledger.py` | Store/retrieve accepted input events and decisions; order events; deduplicate IDs; replay affected line/family/cycle; reconcile pending adjustments against immutable invoices. | Parsing external syntax or reimplementing tariff rules. |
-| `billing.py` | Build itemised invoice from committed cycle state; apply eligible discounts, aggregate GST, rounding, prior dues, payments, and late fees; create adjustment lines on later invoices. | Rating raw CDRs or mutating an already-issued invoice. |
+| `engine.py` | Coordinate ordered rating, family pools/reserves, FUP, bill-shock/credit checks, cycle replay, and late-event adjustments. | Parsing external syntax or terminal output. |
+| `rating.py` | Preserve the direct-call local/STD voice-rating API; the multi-line rating workflow is coordinated by `engine.py`. | Direct CLI I/O or account settlement. |
+| `billing.py` | Build itemized invoices; apply discounts, aggregated GST, rounding, previous dues, payments, and late fees. | Rating raw CDRs or changing historical invoice results. |
 | `formatting.py` | Render stable rating logs, RERATE notices, and invoices as text. | Calculating charges or editing account state. |
 | `cli.py` / `__main__.py` | Coordinate parse → calculate → replay/rate → invoice → format; report input/domain failures with nonzero exit status. | Owning domain policy. |
 | `tests/` | Unit-test individual components and integration-test observable rating/invoice outcomes with synthetic and official fixtures. | Duplicating business rules in test helper logic. |
@@ -91,7 +83,7 @@ cli.py coordinates the components; __main__.py exposes the command.
 ### Dependency direction
 
 - `models.py` is the lowest-level shared contract.
-- `cycles.py`, `families.py`, `rating.py`, `ledger.py`, and `billing.py` depend on models and return typed results.
+- `cycles.py`, `rating.py`, `engine.py`, and `billing.py` depend on models and return typed results.
 - `parsing.py` constructs domain inputs; it does not call rating.
 - `formatting.py` consumes domain results; it does not change them.
 - `cli.py` composes the components and handles process-level concerns.
@@ -114,9 +106,9 @@ The full contract is maintained in [design.md](design.md). Key rules for impleme
 
 1. **Parse:** Read plans, subscribers, families, CDRs, plan changes, boosters, and payments. Validate references and normalize timestamps/units.
 2. **Resolve cycle:** `cycles.py` determines the cycle and the active plan/activation intervals for each event date.
-3. **Order:** `ledger.py` establishes deterministic order. Events for a family are considered together when they share an allowance pool. Same-time priority is provisional and recorded in D-06.
-4. **Propose allocation:** `families.py` proposes reserve/shared-pool consumption without mutating committed balances.
-5. **Rate and gate:** `rating.py` calculates covered usage and possible charge, applies caps, then checks the credit bar against the capped proposed charge. See the ordering below.
+3. **Order:** `engine.py` establishes deterministic order. Events for a family are considered together when they share an allowance pool. Same-time priority is provisional and recorded in D-06.
+4. **Allocate:** `engine.py` allocates reserve/shared-pool consumption in timestamp order.
+5. **Rate and gate:** `engine.py` calculates covered usage and possible charge, applies caps, then checks the credit bar against the proposed charge. See the ordering below.
 6. **Commit or reject:** Commit charge, usage, allowance, and cap counters atomically for `ACCEPTED` and `CAPPED`; commit none of the proposed domain-state delta for `REJECTED`.
 7. **Invoice:** `billing.py` creates itemised rental and usage lines, then eligible discounts, aggregated GST, final whole-rupee rounding, and balance fields.
 8. **Present:** `formatting.py` renders the rating log and invoice. The CLI reports validation/domain errors to stderr with a nonzero exit status.
@@ -139,7 +131,7 @@ Check credit bar / threshold using the post-cap proposed amount
 Atomically commit accepted/capped deltas, or reject without consuming state
 ```
 
-Family allocation is considered before pricing because it determines the uncovered usage. Caps are applied before credit evaluation so the credit check uses the amount that could actually be billed. A credit-barred event that is fully allowance-covered may proceed; provisional policy rejects a mixed covered/chargeable event atomically while barred. These interpretations are documented in D-05, D-07, and D-08 and must be revisited against supplied expected outputs.
+Family allocation is considered before pricing because it determines the uncovered usage. Caps are applied before credit evaluation so the credit check uses the amount that could actually be billed. A credit-barred event that is fully allowance-covered may proceed; the provisional policy rejects a mixed covered/chargeable event atomically while barred. These interpretations are documented in D-05, D-07, and D-08 and must be revisited against supplied expected outputs.
 
 | Event outcome | Charge ledger | Usage and allowance | Cap counters / bar |
 |---|---|---|---|
@@ -158,7 +150,7 @@ When an incoming CDR timestamp precedes the last rated event for its line:
 5. For an issued cycle, retain the invoice as-is. Compare replayed results with the issued invoice and create deterministic signed adjustments for the next invoice.
 6. Re-running the same replay must produce the same results and must not duplicate the adjustment.
 
-## 6. Planned package tree
+## 6. Current package tree
 
 ```text
 src/postpaid_billing/
@@ -167,26 +159,23 @@ src/postpaid_billing/
     models.py
     parsing.py
     cycles.py
-    families.py       # planned
     rating.py
-    ledger.py          # planned
+    engine.py
     billing.py
     formatting.py
     cli.py
 tests/
     fixtures/
         milestone_1_synthetic.json
-        official/       # add when supplied; never label synthetic data as official
     test_milestone_1.py
-    unit/              # expand as rule groups are implemented
-    integration/       # expand as workflows are implemented
+    test_full_engine.py
 docs/
     architecture.md
     design.md
     decision-log.md
 ```
 
-Current code is intentionally smaller than the target. `families.py` and `ledger.py` are planned additions; the integration and unit test directories are planned organization, not yet present.
+The current `engine.py` coordinates family allocation and replay state. The original component boundaries remain useful if the team later splits ownership into dedicated family and ledger modules.
 
 ## 7. Build sequence and acceptance checks
 
@@ -194,13 +183,13 @@ Current code is intentionally smaller than the target. `families.py` and `ledger
 |---|---|---|
 | Milestone 0 — design | Agree language, models, BR mapping, edge cases, decision log, and owner split. | Shared contracts documented before parallel implementation. |
 | Milestone 1 — first working path | One plan/subscriber, local/STD voice CDRs, allowance, rating log, rental/GST invoice, JSON command file. | Synthetic end-to-end CLI and exact unit/integration assertions pass. **Implemented.** |
-| Milestone 2 — cycles and core usage | All voice destinations and ISD rate card; SMS; data session rounding, throttling, boosters, roaming; activation and plan changes; FUP flags. | Focused tests for each rule and cycle/plan effective date, including first-day upgrade. |
-| Milestone 3 — shared pools and bars | Family data/voice pools, add-on reserves, family discounts, OOB/ISD/premium caps, credit-limit bar. | Exact integration tests for reserve exhaustion, mid-call cap, primary-line behavior, booster threshold, and discount eligibility. |
-| Milestone 4 — account ledger and replay | Payments, previous dues, late fees, chronological replay, idempotency, RERATE, immutable invoices, next-cycle adjustments. | Tests for due-date 23:59 payment, partial payment, late family CDR replay, and duplicate replay/adjustment prevention. |
+| Milestone 2 — cycles and core usage | All voice destinations and ISD rate card; SMS; data session rounding, throttling, boosters, roaming; activation and plan changes; FUP flags. | Implemented; cycle splitting, first-day upgrade, data, roaming, SMS, and FUP tests pass. |
+| Milestone 3 — shared pools and bars | Family data/voice pools, add-on reserves, family discounts, OOB/ISD/premium caps, credit-limit bar. | Implemented; reserve exhaustion, timestamp order, cap, discount, and booster-credit tests pass. |
+| Milestone 4 — account ledger and replay | Payments, previous dues, late fees, chronological replay, idempotency, RERATE, immutable invoices, next-cycle adjustments. | Implemented; due-date payment, partial payment, and late-CDR adjustment tests pass. |
 | Milestone 5 — official-output validation | Load supplied plan/subscriber/family/CDR sets and compare visible expected outputs; keep synthetic fixtures distinctly labelled. | Exact result comparisons for available cycles; investigate mismatches at rule/rounding boundary. |
-| Milestone 6 — delivery | README, design PDF, decision log, complete tests, demo checklist and recorded video link. | Submission package complete; demo link only added after recording. |
+| Milestone 6 — delivery | README, design PDF, decision log, tests, and demo video link. | README, Markdown design, decision log, and tests are present; PDF/video link are pending. |
 
-Do not silently expand a milestone: first preserve and test its working path, then add the next rule group. Compare official samples as soon as received; treat provisional decisions as hypotheses rather than facts.
+Compare official samples as soon as received; until then, synthetic tests validate the documented provisional decisions rather than the hidden evaluation output.
 
 ## 8. Ownership and collaboration
 
@@ -208,10 +197,8 @@ The starting split is specified in [design.md](design.md):
 
 - **Person A:** cycle calculations, plan changes, usage rating, family pools, FUP, caps, and credit-limit decisions.
 - **Person B:** command-file CLI/parsing/formatting, invoices, discounts/GST, payments, late fees, and adjustments.
-- **Both:** shared `models.py` contract, `ledger.py` placement, and cross-module integration scenarios.
-- **Third member:** ownership pending explicit team agreement.
-
-Map the Person A/B roles to named teammates before parallel coding; do not infer ownership. Both owners should jointly run the cycle-straddling, family-replay, booster/credit-bar, and third-line discount scenarios because those cross component boundaries.
+- **Both:** shared `models.py` contract, `engine.py` integration, and cross-module scenarios.
+The named ownership proposal and task boundaries are in [design.md](design.md). Both owners should jointly run the cycle-straddling, family-replay, booster/credit-bar, and third-line discount scenarios because those cross component boundaries.
 
 ## 9. Architecture risks to resolve
 

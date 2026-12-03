@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
@@ -8,6 +8,11 @@ from enum import Enum
 class RateCard:
     local_per_minute: Decimal
     std_per_minute: Decimal
+    isd_per_minute_by_country: dict[str, Decimal] = field(default_factory=dict)
+    premium_per_minute: Decimal = Decimal("5")
+    roaming_data_per_mb: Decimal = Decimal("0.25")
+    sms_domestic: Decimal | None = None
+    sms_international: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -17,6 +22,10 @@ class Plan:
     rental: Decimal
     voice_allowance_seconds: int
     rate_card: RateCard
+    data_allowance_bytes: int = 0
+    sms_allowance_count: int = 0
+    fup_speed_kbps: int = 64
+    fup_higher_plan_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -26,6 +35,16 @@ class Subscriber:
     cycle_start_day: int
     activated_on: date
     deactivated_on: date | None = None
+    family_id: str | None = None
+    autopay: bool = False
+    credit_limit: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class Family:
+    family_id: str
+    primary_subscriber_id: str
+    addon_subscriber_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -33,8 +52,39 @@ class CDR:
     cdr_id: str
     subscriber_id: str
     started_at: datetime
-    duration_seconds: int
-    destination_type: str
+    duration_seconds: int = 0
+    destination_type: str = "LOCAL"
+    kind: str = "VOICE"
+    data_bytes: int = 0
+    roaming: bool = False
+    destination_country: str | None = None
+    received_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class PlanChange:
+    change_id: str
+    subscriber_id: str
+    effective_on: date
+    plan_id: str
+
+
+@dataclass(frozen=True)
+class Booster:
+    booster_id: str
+    subscriber_id: str
+    purchased_at: datetime
+    price: Decimal = Decimal("199")
+    data_bytes: int = 10_000_000_000
+    validity_days: int = 31
+
+
+@dataclass(frozen=True)
+class Payment:
+    payment_id: str
+    subscriber_id: str
+    paid_at: datetime
+    amount: Decimal
 
 
 @dataclass(frozen=True)
@@ -54,6 +104,11 @@ class RatingStatus(str, Enum):
 @dataclass(frozen=True)
 class AllowanceUse:
     voice_seconds: int = 0
+    data_bytes: int = 0
+    sms_count: int = 0
+    family_pool_bytes: int = 0
+    family_pool_voice_seconds: int = 0
+    booster_data_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -67,7 +122,10 @@ class RatedEvent:
     allowance_consumed: AllowanceUse
     rule_id: str
     status: RatingStatus
-    raw_voice_seconds: int
+    raw_voice_seconds: int = 0
+    raw_data_bytes: int = 0
+    raw_sms_count: int = 0
+    rerate: bool = False
 
 
 @dataclass(frozen=True)

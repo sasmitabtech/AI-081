@@ -21,20 +21,34 @@ def generate_invoice(
     plan: Plan,
     cycle: BillingCycle,
     rated_events: Sequence[RatedEvent],
+    *,
+    rental_amount: Decimal | None = None,
+    rental_lines: Sequence[InvoiceLine] | None = None,
+    family_discount_amount: Decimal = Decimal("0.00"),
+    autopay_discount_amount: Decimal = Decimal("0.00"),
+    previous_due: Decimal = Decimal("0.00"),
+    late_fee: Decimal = Decimal("0.00"),
+    adjustments: Sequence[InvoiceLine] = (),
 ) -> Invoice:
     if subscriber.subscriber_id != cycle.subscriber_id:
         raise ValueError("billing cycle belongs to another subscriber")
-    if subscriber.plan_id != plan.plan_id:
-        raise ValueError("subscriber plan_id does not match the supplied plan")
 
-    lines = [
-        InvoiceLine(
-            line_id="rental",
-            description=f"Plan rental - {plan.name}",
-            amount=prorated_rental(plan.rental, subscriber, cycle),
-            taxable=True,
-        )
-    ]
+    if rental_lines is not None:
+        lines = list(rental_lines)
+    else:
+        lines = [
+            InvoiceLine(
+                line_id="rental",
+                description=f"Plan rental - {plan.name}",
+                amount=(
+                    rental_amount
+                    if rental_amount is not None
+                    else prorated_rental(plan.rental, subscriber, cycle)
+                ),
+                taxable=True,
+            )
+        ]
+    lines.extend(adjustments)
     for event in rated_events:
         if event.subscriber_id != subscriber.subscriber_id or event.cycle_id != cycle.cycle_id:
             raise ValueError(f"rated event {event.cdr_id} does not belong to this invoice")
@@ -48,6 +62,26 @@ def generate_invoice(
                     rule_id=event.rule_id,
                 )
             )
+    if family_discount_amount:
+        lines.append(
+            InvoiceLine(
+                line_id="discount:family",
+                description="Family rental discount (10%)",
+                amount=-family_discount_amount.quantize(CENT, rounding=ROUND_HALF_UP),
+                taxable=True,
+                rule_id="FAMILY_RENTAL_DISCOUNT",
+            )
+        )
+    if autopay_discount_amount:
+        lines.append(
+            InvoiceLine(
+                line_id="discount:autopay",
+                description="Auto-pay discount",
+                amount=-autopay_discount_amount.quantize(CENT, rounding=ROUND_HALF_UP),
+                taxable=True,
+                rule_id="AUTOPAY_DISCOUNT",
+            )
+        )
 
     taxable_subtotal = sum(
         (line.amount for line in lines if line.taxable), start=Decimal("0.00")
@@ -65,6 +99,26 @@ def generate_invoice(
         )
     )
 
+    if previous_due:
+        lines.append(
+            InvoiceLine(
+                line_id="previous_due",
+                description="Previous dues",
+                amount=previous_due.quantize(CENT, rounding=ROUND_HALF_UP),
+                taxable=False,
+                rule_id="PREVIOUS_DUE",
+            )
+        )
+    if late_fee:
+        lines.append(
+            InvoiceLine(
+                line_id="late_fee",
+                description="Late fee",
+                amount=late_fee.quantize(CENT, rounding=ROUND_HALF_UP),
+                taxable=False,
+                rule_id="LATE_FEE",
+            )
+        )
     unrounded_total = sum((line.amount for line in lines), start=Decimal("0.00"))
     rounded_total = unrounded_total.quantize(WHOLE_RUPEE, rounding=ROUND_HALF_UP)
     rounding_adjustment = (rounded_total - unrounded_total).quantize(CENT)
@@ -89,7 +143,7 @@ def generate_invoice(
         taxable_subtotal=taxable_subtotal,
         gst=gst,
         rounding_adjustment=rounding_adjustment,
-        previous_due=Decimal("0.00"),
-        late_fee=Decimal("0.00"),
+        previous_due=previous_due.quantize(CENT, rounding=ROUND_HALF_UP),
+        late_fee=late_fee.quantize(CENT, rounding=ROUND_HALF_UP),
         amount_due=rounded_total.quantize(CENT),
     )

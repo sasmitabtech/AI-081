@@ -37,6 +37,20 @@ def calculate_cycle(subscriber: Subscriber, on_date: date) -> BillingCycle:
     )
 
 
+def cycle_start_date(on_date: date, start_day: int) -> date:
+    if start_day not in (1, 11, 21):
+        raise ValueError("cycle_start_day must be 1, 11, or 21")
+    offset = 0 if on_date.day >= start_day else -1
+    year, month = _shift_month(on_date.year, on_date.month, offset)
+    return _month_start(year, month, start_day)
+
+
+def next_cycle_start(on_date: date, start_day: int) -> date:
+    current = cycle_start_date(on_date, start_day)
+    year, month = _shift_month(current.year, current.month, 1)
+    return _month_start(year, month, start_day)
+
+
 def prorated_rental(
     monthly_rental: Decimal,
     subscriber: Subscriber,
