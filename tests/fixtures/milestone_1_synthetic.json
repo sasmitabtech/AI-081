@@ -1,0 +1,48 @@
+{
+  "billing_date": "2026-03-31",
+  "billing_timezone_offset_minutes": 330,
+  "plans": [
+    {
+      "plan_id": "SYNTH-399",
+      "name": "Synthetic Local 399",
+      "monthly_rental": "399.00",
+      "voice_allowance_minutes": 100,
+      "local_rate_per_minute": "0.50",
+      "std_rate_per_minute": "0.50"
+    }
+  ],
+  "subscribers": [
+    {
+      "subscriber_id": "SYNTH-001",
+      "plan_id": "SYNTH-399",
+      "cycle_start_day": 1,
+      "activated_on": "2026-01-01"
+    }
+  ],
+  "cdrs": [
+    {
+      "cdr_id": "CALL-001",
+      "subscriber_id": "SYNTH-001",
+      "timestamp": "2026-03-01T09:00:00+05:30",
+      "type": "VOICE",
+      "destination_type": "LOCAL",
+      "duration_seconds": 120
+    },
+    {
+      "cdr_id": "CALL-002",
+      "subscriber_id": "SYNTH-001",
+      "timestamp": "2026-03-02T09:00:00+05:30",
+      "type": "VOICE",
+      "destination_type": "LOCAL",
+      "duration_seconds": 6000
+    },
+    {
+      "cdr_id": "CALL-003",
+      "subscriber_id": "SYNTH-001",
+      "timestamp": "2026-03-03T09:00:00+05:30",
+      "type": "VOICE",
+      "destination_type": "LOCAL",
+      "duration_seconds": 60
+    }
+  ]
+}
